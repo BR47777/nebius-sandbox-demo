@@ -1,6 +1,5 @@
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,6 +17,10 @@ app.add_middleware(
 class RunRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
     code: str = Field(min_length=1, max_length=12000)
+
+
+class GenerateRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=2000)
 
 
 @app.get("/api/health")
@@ -51,9 +54,8 @@ def run(request: RunRequest):
 
     started = time.perf_counter()
     try:
-        # Run blocking SDK calls off the FastAPI event loop.
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(run_in_sandbox, request.code).result(timeout=150)
+        # FastAPI runs sync handlers in its worker pool; the SDK call is isolated here.
+        result = run_in_sandbox(request.code)
     except TimeoutError:
         raise HTTPException(status_code=504, detail="Sandbox run timed out.")
     except Exception as exc:
@@ -65,3 +67,43 @@ def run(request: RunRequest):
         **result,
         "duration_ms": round((time.perf_counter() - started) * 1000),
     }
+
+
+@app.post("/api/generate")
+def generate(request: GenerateRequest):
+    if not os.getenv("NEBIUS_API_KEY"):
+        raise HTTPException(status_code=503, detail="Configure NEBIUS_API_KEY on the server first.")
+    try:
+        from openai import OpenAI
+
+        client = OpenAI(
+            base_url="https://api.tokenfactory.nebius.com/v1/",
+            api_key=os.environ["NEBIUS_API_KEY"],
+        )
+        completion = client.chat.completions.create(
+            model=os.getenv("NEBIUS_MODEL", "openai/gpt-oss-20b"),
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Write a complete, runnable Python 3 script that fulfills the user's task. "
+                        "Return only Python source code, without Markdown fences or explanation. "
+                        "Use standard-library modules where possible. The script runs in an isolated sandbox."
+                    ),
+                },
+                {"role": "user", "content": request.prompt},
+            ],
+            max_tokens=1200,
+        )
+        code = (completion.choices[0].message.content or "").strip()
+        if code.startswith("```python"):
+            code = code[len("```python"):].strip()
+        elif code.startswith("```"):
+            code = code[3:].strip()
+        if code.endswith("```"):
+            code = code[:-3].strip()
+        if not code:
+            raise ValueError("The model returned an empty script.")
+        return {"code": code, "model": os.getenv("NEBIUS_MODEL", "openai/gpt-oss-20b")}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Code generation failed: {exc}") from exc

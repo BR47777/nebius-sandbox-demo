@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUpRight, Check, ChevronDown, CircleHelp, Clock3, Code2, ExternalLink, LoaderCircle, Play, Plus, ShieldCheck, TerminalSquare, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, CircleHelp, Clock3, Code2, ExternalLink, LoaderCircle, Play, ShieldCheck, Sparkles, TerminalSquare, X } from 'lucide-react';
 import './styles.css';
 
 const starterCode = `import math
@@ -15,6 +15,7 @@ function App() {
   const [code, setCode] = useState(starterCode);
   const [run, setRun] = useState(null);
   const [running, setRunning] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [serviceStatus, setServiceStatus] = useState('checking');
   const [error, setError] = useState('');
 
@@ -42,6 +43,26 @@ function App() {
     }
   }
 
+  async function generateCode() {
+    setGenerating(true);
+    setError('');
+    try {
+      const response = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Code generation failed.');
+      setCode(data.code);
+      setRun(null);
+    } catch (err) {
+      setError(err.message || 'Unable to generate code.');
+    } finally {
+      setGenerating(false);
+    }
+  }
+
   return (
     <main className="app-shell">
       <header className="topbar">
@@ -54,10 +75,10 @@ function App() {
 
         <section className="workspace-card">
           <div className="workspace-top"><div className="workspace-title"><span className="workspace-icon"><Code2 size={17} /></span><div><strong>New run</strong><small>Python · isolated environment</small></div></div><div className="runtime-select"><span className="python-mark">Py</span> Python 3.12 <ChevronDown size={15} /></div></div>
-          <div className="prompt-area"><label htmlFor="prompt">YOUR PROMPT</label><textarea id="prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="What should this code do?" rows="2" /></div>
+          <div className="prompt-area"><div className="prompt-label-row"><label htmlFor="prompt">YOUR PROMPT</label><button className="generate-button" onClick={generateCode} disabled={generating || running || !prompt.trim()}>{generating ? <LoaderCircle className="spin" size={13} /> : <Sparkles size={13} />}{generating ? 'Generating…' : 'Generate code'}</button></div><textarea id="prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="What should this code do?" rows="2" /></div>
           <div className="editor-head"><div><Code2 size={15} /><span>main.py</span><span className="file-type">PYTHON</span></div><span className="editor-hint">Edit the script before running</span></div>
           <div className="editor-wrap"><div className="line-numbers">{code.split('\n').map((_, index) => <span key={index}>{index + 1}</span>)}</div><textarea className="code-editor" aria-label="Python code to execute" spellCheck="false" value={code} onChange={(event) => setCode(event.target.value)} /></div>
-          <div className="workspace-bottom"><div className="trust-note"><ShieldCheck size={15} /> Runs in a fresh, isolated sandbox</div><button className="run-button" onClick={execute} disabled={running || !prompt.trim() || !code.trim()}>{running ? <LoaderCircle className="spin" size={16} /> : <Play size={15} fill="currentColor" />}{running ? 'Starting sandbox…' : 'Run in sandbox'}<span className="shortcut">↵</span></button></div>
+          <div className="workspace-bottom"><div className="trust-note"><ShieldCheck size={15} /> Runs in a fresh, isolated sandbox</div><button className="run-button" onClick={execute} disabled={running || generating || !prompt.trim() || !code.trim()}>{running ? <LoaderCircle className="spin" size={16} /> : <Play size={15} fill="currentColor" />}{running ? 'Starting sandbox…' : 'Run in sandbox'}<span className="shortcut">↵</span></button></div>
         </section>
 
         <section className="result-section"><div className="result-heading"><div><h2>Run output</h2><p>{run ? 'Latest sandbox execution' : 'Your execution results will appear here'}</p></div>{run && <div className="run-stats"><span className={run.exit_code === 0 ? 'success-chip' : 'failed-chip'}>{run.exit_code === 0 ? <Check size={13} /> : <X size={13} />}{run.exit_code === 0 ? 'Completed' : `Exit code ${run.exit_code}`}</span><span><Clock3 size={14} /> {(run.duration_ms / 1000).toFixed(1)}s</span></div>}</div>
