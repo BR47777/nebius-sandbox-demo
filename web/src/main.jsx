@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUpRight, Check, CircleHelp, Clock3, Code2, ExternalLink, Eye, EyeOff, KeyRound, LoaderCircle, Play, RotateCcw, ShieldCheck, Sparkles, TerminalSquare, X } from 'lucide-react';
+import { ArrowUpRight, Check, CircleHelp, Clock3, Code2, ExternalLink, Eye, EyeOff, FileText, KeyRound, LoaderCircle, Play, RotateCcw, ShieldCheck, Sparkles, TerminalSquare, X } from 'lucide-react';
 import './styles.css';
 
 const agents = [
@@ -20,11 +20,24 @@ async function postJson(path, payload) {
   return data;
 }
 
+async function postForm(path, fields) {
+  const body = new FormData();
+  Object.entries(fields).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) body.append(key, value);
+  });
+  const response = await fetch(path, { method: 'POST', body });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.detail || 'The request could not be completed.');
+  return data;
+}
+
 function App() {
   const [prompt, setPrompt] = useState('Print a friendly greeting and the current Python version.');
   const [code, setCode] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [projectId, setProjectId] = useState('');
+  const [pdfFile, setPdfFile] = useState(null);
+  const [pdfConsent, setPdfConsent] = useState(false);
   const [connection, setConnection] = useState(null);
   const [showKey, setShowKey] = useState(false);
   const [validating, setValidating] = useState(false);
@@ -57,6 +70,8 @@ function App() {
     setConnection(null);
     setApiKey('');
     setProjectId('');
+    setPdfFile(null);
+    setPdfConsent(false);
     setCode('');
     setRun(null);
     setAgentStatus({});
@@ -64,7 +79,7 @@ function App() {
   }
 
   async function runPrompt() {
-    if (!connection || !prompt.trim()) return;
+    if (!connection || !prompt.trim() || (pdfFile && !pdfConsent)) return;
     setRunning(true);
     setRun(null);
     setCode('');
@@ -72,14 +87,15 @@ function App() {
     setAgentStatus({ planner: 'active', coder: 'waiting', sandbox: 'waiting' });
     try {
       setAgentStatus({ planner: 'done', coder: 'active', sandbox: 'waiting' });
-      const generated = await postJson('/api/generate', { prompt, api_key: apiKey });
+      const generated = await postForm('/api/generate', { prompt, api_key: apiKey, project_id: projectId, pdf: pdfFile });
       setCode(generated.code);
       setAgentStatus({ planner: 'done', coder: 'done', sandbox: 'active' });
-      const result = await postJson('/api/run', {
+      const result = await postForm('/api/run', {
         prompt,
         code: generated.code,
         api_key: apiKey,
         project_id: projectId,
+        pdf: pdfFile,
       });
       setRun({ ...result, model: generated.model });
       setAgentStatus({ planner: 'done', coder: 'done', sandbox: 'done' });
@@ -121,7 +137,7 @@ function App() {
         {connection && <>
           <section className="workspace-card">
             <div className="workspace-top"><div className="workspace-title"><span className="workspace-icon"><Sparkles size={17} /></span><div><strong>Describe what you want to build</strong><small>Three agents will plan, write, and execute your code</small></div></div><div className="runtime-select"><span className="python-mark">Py</span> Python 3.12</div></div>
-            <div className="chat-prompt"><textarea id="prompt" aria-label="Task prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask for a script, data transform, calculation, or small tool…" rows="4" /><div className="chat-footer"><span>Generated code is the only code sent to the sandbox.</span><button className="run-button" onClick={runPrompt} disabled={running || !prompt.trim()}>{running ? <LoaderCircle className="spin" size={16} /> : <Play size={15} fill="currentColor" />}{running ? 'Working…' : 'Run prompt'}</button></div></div>
+            <div className="chat-prompt"><textarea id="prompt" aria-label="Task prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={pdfFile ? 'Ask a question about the PDF…' : 'Ask for a script, data transform, calculation, or small tool…'} rows="4" /><div className="pdf-upload-row"><label className="pdf-upload-button" htmlFor="pdf-upload"><FileText size={14} />{pdfFile ? 'Change PDF' : 'Attach PDF'}</label><input id="pdf-upload" type="file" accept=".pdf,application/pdf" onChange={(event) => { const file = event.target.files?.[0] || null; setPdfFile(file); setPdfConsent(false); if (file) setPrompt((current) => current === 'Print a friendly greeting and the current Python version.' ? 'Summarize this PDF and list its key facts.' : current); }} /><span>{pdfFile ? `${pdfFile.name} · ${(pdfFile.size / 1024 / 1024).toFixed(1)} MB` : 'PDF only · up to 10 MB'}</span>{pdfFile && <button className="remove-pdf" type="button" onClick={() => { setPdfFile(null); setPdfConsent(false); }}>Remove</button>}</div>{pdfFile && <label className="pdf-consent"><input type="checkbox" checked={pdfConsent} onChange={(event) => setPdfConsent(event.target.checked)} /> PDF text is sent to Token Factory for code generation, and the PDF is uploaded to the Nebius sandbox. I won’t upload sensitive data.</label>}<div className="chat-footer"><span>Generated code runs in an isolated sandbox.</span><button className="run-button" onClick={runPrompt} disabled={running || !prompt.trim() || (pdfFile && !pdfConsent)}>{running ? <LoaderCircle className="spin" size={16} /> : <Play size={15} fill="currentColor" />}{running ? 'Working…' : 'Run prompt'}</button></div></div>
           </section>
 
           <section className="agent-track" aria-label="Agent progress">{agents.map((agent, index) => { const state = agentStatus[agent.id] || 'waiting'; return <div className={`agent-step ${state}`} key={agent.id}><span className="agent-number">{state === 'done' ? <Check size={13} /> : state === 'active' ? <LoaderCircle className="spin" size={13} /> : index + 1}</span><div><strong>{agent.name}</strong><small>{state === 'active' ? agent.detail : state === 'done' ? 'Complete' : state === 'error' ? 'Needs attention' : agent.detail}</small></div></div>; })}</section>

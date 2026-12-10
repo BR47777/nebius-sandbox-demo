@@ -9,6 +9,8 @@ A prompt-to-code demo UI for generating Python with Nebius Token Factory, runnin
 3. Run it in a fresh `python:3.12-slim` sandbox session with the Contree SDK.
 4. The UI displays the task, code, stdout, stderr, exit code, and elapsed time.
 
+You can also attach a text-based PDF (up to 10 MB and 150 pages), ask a question about it, and run the generated Python in the sandbox. PDF text is extracted in a sandbox and sent to Token Factory for code generation; the original PDF is uploaded to the execution sandbox. Scanned PDFs need OCR first. Sandboxes are in beta; do not upload personal or sensitive files.
+
 The script shown in the editor is exactly what runs. Code generation uses the Nebius Token Factory chat completions API; sandbox execution uses the Contree SDK. Keep credentials on the server and do not expose them to the browser.
 
 ## Requirements
