@@ -1,11 +1,14 @@
 import os
 import time
+import threading
+from contextlib import contextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Nebius Sandbox Playground API")
+credentials_lock = threading.RLock()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -17,49 +20,100 @@ app.add_middleware(
 class RunRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
     code: str = Field(min_length=1, max_length=12000)
+    api_key: str = Field(min_length=1, max_length=500)
+    project_id: str = Field(min_length=1, max_length=200)
 
 
 class GenerateRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
+    api_key: str = Field(min_length=1, max_length=500)
+
+
+class ValidateRequest(BaseModel):
+    api_key: str = Field(min_length=1, max_length=500)
+    project_id: str = Field(min_length=1, max_length=200)
+
+
+@contextmanager
+def sandbox_credentials(api_key: str, project_id: str):
+    """Set SDK environment credentials only for the current serialized request."""
+    with credentials_lock:
+        names = ("NEBIUS_API_KEY", "NEBIUS_AI_PROJECT", "CONTREE_URL")
+        previous = {name: os.environ.get(name) for name in names}
+        os.environ["NEBIUS_API_KEY"] = api_key
+        os.environ["NEBIUS_AI_PROJECT"] = project_id
+        os.environ["CONTREE_URL"] = "https://api.tokenfactory.nebius.com/sandboxes"
+        try:
+            yield
+        finally:
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
 @app.get("/api/health")
 def health():
-    configured = all(
-        os.getenv(name)
-        for name in ("NEBIUS_API_KEY", "NEBIUS_AI_PROJECT", "CONTREE_URL")
-    )
-    return {"status": "ready" if configured else "needs_credentials"}
+    return {"status": "ready"}
 
 
-def run_in_sandbox(code: str):
+@app.post("/api/validate")
+def validate(request: ValidateRequest):
+    try:
+        with sandbox_credentials(request.api_key, request.project_id):
+            from contree_client.httpx import ContreeClient
+
+            client = ContreeClient(
+                request.api_key,
+                base_url="https://api.tokenfactory.nebius.com/sandboxes",
+                project=request.project_id,
+            )
+            try:
+                response = client.list_images(limit=10)
+                images = response.images
+            finally:
+                client.close()
+        return {
+            "status": "connected",
+            "project_id": request.project_id,
+            "sandbox_access": "active",
+            "available_images": len(images),
+            "images": [
+                {"tag": image.tag, "uuid": str(image.uuid)}
+                for image in images[:5]
+            ],
+        }
+    except Exception as exc:
+        # Do not return provider exception details: they can include request metadata.
+        raise HTTPException(
+            status_code=401,
+            detail="Could not validate this key and project for Sandboxes. Check both values and project access.",
+        ) from exc
+
+
+def run_in_sandbox(code: str, api_key: str, project_id: str):
     from contree_sdk import create_sandbox_session
 
-    with create_sandbox_session(image="python:3.12-slim") as sandbox:
-        result = sandbox.run("python", args=["-c", code], timeout=120)
-        return {
-            "stdout": result.stdout.as_text(),
-            "stderr": result.stderr.as_text(),
-            "exit_code": result.state.exit_code,
-        }
+    with sandbox_credentials(api_key, project_id):
+        with create_sandbox_session(image="python:3.12-slim") as sandbox:
+            result = sandbox.run("python", args=["-c", code], timeout=120)
+            return {
+                "stdout": result.stdout.as_text(),
+                "stderr": result.stderr.as_text(),
+                "exit_code": result.state.exit_code,
+            }
 
 
 @app.post("/api/run")
 def run(request: RunRequest):
-    if not all(os.getenv(name) for name in ("NEBIUS_API_KEY", "NEBIUS_AI_PROJECT")):
-        raise HTTPException(
-            status_code=503,
-            detail="Configure NEBIUS_API_KEY and NEBIUS_AI_PROJECT on the server first.",
-        )
-
     started = time.perf_counter()
     try:
-        # FastAPI runs sync handlers in its worker pool; the SDK call is isolated here.
-        result = run_in_sandbox(request.code)
+        result = run_in_sandbox(request.code, request.api_key, request.project_id)
     except TimeoutError:
         raise HTTPException(status_code=504, detail="Sandbox run timed out.")
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Sandbox run failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Sandbox run failed. Check project access and try again.") from exc
 
     return {
         "prompt": request.prompt,
@@ -71,14 +125,12 @@ def run(request: RunRequest):
 
 @app.post("/api/generate")
 def generate(request: GenerateRequest):
-    if not os.getenv("NEBIUS_API_KEY"):
-        raise HTTPException(status_code=503, detail="Configure NEBIUS_API_KEY on the server first.")
     try:
         from openai import OpenAI
 
         client = OpenAI(
             base_url="https://api.tokenfactory.nebius.com/v1/",
-            api_key=os.environ["NEBIUS_API_KEY"],
+            api_key=request.api_key,
         )
         completion = client.chat.completions.create(
             model=os.getenv("NEBIUS_MODEL", "openai/gpt-oss-20b"),
@@ -106,4 +158,4 @@ def generate(request: GenerateRequest):
             raise ValueError("The model returned an empty script.")
         return {"code": code, "model": os.getenv("NEBIUS_MODEL", "openai/gpt-oss-20b")}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Code generation failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Code generation failed. Check Token Factory inference access and try again.") from exc

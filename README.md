@@ -26,11 +26,7 @@ cd server
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-$env:NEBIUS_API_KEY = "your_api_key"
-$env:NEBIUS_AI_PROJECT = "your_project_id"
-$env:CONTREE_URL = "https://api.tokenfactory.nebius.com/sandboxes"
-$env:NEBIUS_MODEL = "openai/gpt-oss-20b"
-uvicorn app:app --reload --port 8000
+uvicorn app:app --reload --port 8010
 ```
 
 In another terminal:
@@ -41,11 +37,11 @@ npm install
 npm run dev
 ```
 
-Open the Vite URL shown in the terminal. The dev server forwards `/api` to FastAPI on port 8000.
+Open the Vite URL shown in the terminal. The dev server forwards `/api` to FastAPI on port 8010. Enter your API key and project ID in the UI and select **Validate project**. This checks project-scoped sandbox access by listing available images. The key stays in browser memory and is sent only to this backend for validation, inference, and sandbox execution; it is not written to browser storage or files.
 
 ## Deploying for a demo
 
-Deploy the web frontend and FastAPI server to a private or access-controlled environment. Set `NEBIUS_API_KEY`, `NEBIUS_AI_PROJECT`, `CONTREE_URL`, and optionally `NEBIUS_MODEL` as server-side settings. Do not publish a public unauthenticated execution endpoint: anyone who can reach it can generate and run code and consume sandbox quota. Add authentication and rate limits before sharing a hosted instance.
+Deploy the web frontend and FastAPI server only to a private or access-controlled environment. The local demo accepts credentials from the browser; do not publish an unauthenticated instance, because anyone who can reach it can submit prompts, API keys, and code and consume sandbox quota. Add authentication and rate limits before sharing a hosted instance.
 
 ## Sandbox SDK
 
