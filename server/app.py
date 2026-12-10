@@ -1,4 +1,5 @@
 import os
+import logging
 import time
 import threading
 from contextlib import contextmanager
@@ -8,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Nebius Sandbox Playground API")
+logger = logging.getLogger(__name__)
 credentials_lock = threading.RLock()
 app.add_middleware(
     CORSMiddleware,
@@ -93,10 +95,11 @@ def validate(request: ValidateRequest):
 
 
 def run_in_sandbox(code: str, api_key: str, project_id: str):
-    from contree_sdk import create_sandbox_session
+    from contree_sdk import create_sandbox_session, sync_import_image
 
     with sandbox_credentials(api_key, project_id):
-        with create_sandbox_session(image="python:3.12-slim") as sandbox:
+        image = sync_import_image("python:3.12-slim")
+        with create_sandbox_session(image=image) as sandbox:
             result = sandbox.run("python", args=["-c", code], timeout=120)
             return {
                 "stdout": result.stdout.as_text(),
@@ -133,7 +136,7 @@ def generate(request: GenerateRequest):
             api_key=request.api_key,
         )
         completion = client.chat.completions.create(
-            model=os.getenv("NEBIUS_MODEL", "openai/gpt-oss-20b"),
+            model=os.getenv("NEBIUS_MODEL", "openai/gpt-oss-120b"),
             messages=[
                 {
                     "role": "system",
@@ -156,6 +159,21 @@ def generate(request: GenerateRequest):
             code = code[:-3].strip()
         if not code:
             raise ValueError("The model returned an empty script.")
-        return {"code": code, "model": os.getenv("NEBIUS_MODEL", "openai/gpt-oss-20b")}
+        model = os.getenv("NEBIUS_MODEL", "openai/gpt-oss-120b")
+        return {"code": code, "model": model}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail="Code generation failed. Check Token Factory inference access and try again.") from exc
+        status = getattr(exc, "status_code", None)
+        logger.warning("Token Factory generation failed (%s, status=%s)", type(exc).__name__, status)
+        if status == 401:
+            detail = "Token Factory rejected the API key. Check that it is valid and enabled for inference."
+        elif status == 403:
+            detail = "This project does not have permission to use Token Factory inference. Check project access."
+        elif status == 404:
+            detail = "The configured model was not found or is unavailable. Set NEBIUS_MODEL to a model enabled for this project."
+        elif status == 429:
+            detail = "Token Factory rate limit or quota reached. Check project limits and try again."
+        elif isinstance(exc, ValueError):
+            detail = "The model returned no usable code. Try a more specific prompt."
+        else:
+            detail = "Token Factory could not generate code. Check inference access and network connectivity, then retry."
+        raise HTTPException(status_code=502, detail=detail) from exc
